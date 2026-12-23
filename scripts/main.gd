@@ -37,8 +37,8 @@ var tex_logo_slab: Texture2D = preload("res://assets/logo_slab.png")
 var ui_font: Font = preload("res://assets/ui_font.ttf")
 
 # ink boxes measured from the alpha channel of each file
-const LOGO_FRAME_BOX := Rect2(374, 211, 1288, 727)
-const LOGO_SLAB_BOX := Rect2(446, 97, 1146, 579)
+const LOGO_FRAME_BOX := Rect2(187, 105.5, 644, 363.5)
+const LOGO_SLAB_BOX := Rect2(223, 48.5, 573, 289.5)
 
 const PAPER := Color("F4EDE0")
 const PAPER_SHADE := Color("E7DCC8")
