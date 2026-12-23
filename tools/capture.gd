@@ -6,7 +6,7 @@ extends SceneTree
 var game: Node
 var frame := 0
 var out := "/downloads/zahma"
-var shots := {60: "01-firing", 200: "02-through-gate", 330: "03-at-door",
+var shots := {18: "00-title", 60: "01-firing", 200: "02-through-gate", 330: "03-at-door",
 	470: "04-after-gate-b", 640: "05-at-blot", 780: "06-end"}
 var done := {}
 
@@ -22,7 +22,9 @@ func _process(_d: float) -> bool:
 		game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 		root.add_child(game)
 		return false
-	if frame > 2:
+	if frame == 25:
+		game.state = "aim"
+	if frame > 26:
 		game.firing = game.ink_left > 0.0
 	if shots.has(frame) and not done.has(frame):
 		done[frame] = true

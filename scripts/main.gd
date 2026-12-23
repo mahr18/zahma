@@ -32,6 +32,13 @@ var tex_gate_x5: Texture2D = preload("res://assets/gate_x5.png")
 var tex_gate_div2: Texture2D = preload("res://assets/gate_div2.png")
 var tex_monster: Texture2D = preload("res://assets/monster_wax.png")
 var tex_paper: Texture2D = preload("res://assets/paper_tile.png")
+var tex_logo_frame: Texture2D = preload("res://assets/logo_frame.png")
+var tex_logo_slab: Texture2D = preload("res://assets/logo_slab.png")
+var ui_font: Font = preload("res://assets/ui_font.ttf")
+
+# ink boxes measured from the alpha channel of each file
+const LOGO_FRAME_BOX := Rect2(374, 211, 1288, 727)
+const LOGO_SLAB_BOX := Rect2(446, 97, 1146, 579)
 
 const PAPER := Color("F4EDE0")
 const PAPER_SHADE := Color("E7DCC8")
@@ -56,7 +63,7 @@ var fire_acc := 0.0
 var gate_a_used := false
 var gate_b_used := false
 var monster_hp := MONSTER_MASS
-var state := "aim"              # aim | run | win | lose
+var state := "title"            # title | aim | run | win | lose
 var shake := 0.0
 var t := 0.0
 var message := ""
@@ -102,13 +109,20 @@ func speed() -> float:
 
 # ------------------------------------------------------------------ input ---
 func _unhandled_input(event: InputEvent) -> void:
+	var down := false
 	if event is InputEventScreenTouch:
-		firing = event.pressed
+		down = event.pressed
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		firing = event.pressed
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_R:
+		down = event.pressed
+	if state == "title":
+		if down:
+			state = "aim"
+			firing = false
+		return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
 		_restart()
-
+		return
+	firing = down
 
 func _restart() -> void:
 	units.clear()
@@ -265,6 +279,9 @@ func _check_end() -> void:
 # ------------------------------------------------------------------- draw ---
 func _draw() -> void:
 	_draw_paper()
+	if state == "title":
+		_draw_title()
+		return
 	_draw_lane()
 	_draw_door()
 	_draw_monster()
@@ -274,22 +291,49 @@ func _draw() -> void:
 	_draw_gate(GATE_A_Y, GATE_A_MUL, gate_a_used, -0.05)
 	_draw_gate(GATE_B_Y, GATE_B_MUL, gate_b_used, 0.04)
 	_draw_cannon()
+	_draw_header()
 	_draw_numbers()
 
 
+func _draw_title() -> void:
+	## Start screen: the framed logo at the top, one line of instruction, and
+	## nothing else. The lane is not shown until he taps.
+	var src := LOGO_FRAME_BOX
+	var w := 520.0
+	var h := w * src.size.y / src.size.x
+	draw_texture_rect_region(tex_logo_frame, Rect2(CX - w * 0.5, 300.0, w, h), src)
+	var font := ui_font
+	var line := "اضغط للعب"
+	var lw := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x
+	draw_string(font, Vector2(CX - lw * 0.5, 720.0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, INK)
+	var hint := "اضغط مطوّلاً لتطلق الحشد"
+	var hw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+	draw_string(font, Vector2(CX - hw * 0.5, 768.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
+		Color(0, 0, 0, 0.55))
+
+
+func _draw_header() -> void:
+	## The compact logo, top left, where the header has no room for the frame.
+	var src := LOGO_SLAB_BOX
+	var w := 120.0
+	var h := w * src.size.y / src.size.x
+	# inside the quiet column and above the blot card, never over the shelf
+	draw_texture_rect_region(tex_logo_slab, Rect2(128.0, 6.0, w, h), src)
+
+
 func _draw_end_panel() -> void:
-	var font := ThemeDB.fallback_font
-	var panel := Rect2(80, 520, 560, 210)
+	var font := ui_font
+	var panel := Rect2(96, 520, 528, 210)
 	draw_texture_rect(tex_paper, panel, true, Color(1, 1, 1, 1))
-	draw_rect(panel, INK, false, 5.0)
-	var title := "BLOT BROKE" if state == "win" else "BLOT HELD"
-	var sub := ("spare " + str(spare)) if state == "win" else ("short " + str(int(ceil(monster_hp))))
+	_stamp_frame(panel, ENEMY, 4.0)
+	var title := "انكسرت البقعة" if state == "win" else "صمدت البقعة"
+	var sub := ("الفائض " + str(spare)) if state == "win" else ("ينقصها " + str(int(ceil(monster_hp))))
 	var t1 := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46).x
 	var t2 := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x
 	draw_string(font, Vector2(360 - t1 * 0.5, 596), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, INK)
 	draw_string(font, Vector2(360 - t2 * 0.5, 648), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34,
 		ENEMY if state == "lose" else ACCENT)
-	var hint := "tap to run it again"
+	var hint := "اضغط لإعادة المحاولة"
 	var t3 := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 	draw_string(font, Vector2(360 - t3 * 0.5, 698), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24,
 		Color(0, 0, 0, 0.55))
@@ -352,11 +396,24 @@ func _draw_door() -> void:
 	_ink_slab(Rect2(CX - half - jw, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
 	_ink_slab(Rect2(CX + half, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
 	# the door's own number, printed on the wall so it can never be covered
-	var font := ThemeDB.fallback_font
+	var font := ui_font
 	var dl := "60"
 	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 	draw_string(font, Vector2(right.position.x + right.size.x * 0.5 - dw * 0.5, DOOR_Y + 8), dl,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.9))
+
+
+func _stamp_frame(r: Rect2, col: Color, w: float) -> void:
+	## A border that looks pressed, not drawn: each edge wobbles a little.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(r.position.x * 31.0 + r.position.y * 17.0 + r.size.x)
+	var jitter := 1.6
+	var corners := PackedVector2Array([
+		r.position + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter)),
+		Vector2(r.end.x, r.position.y) + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter)),
+		r.end + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter)),
+		Vector2(r.position.x, r.end.y) + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter))])
+	draw_polyline(corners + PackedVector2Array([corners[0]]), col, w, true)
 
 
 func _ink_slab(r: Rect2) -> void:
@@ -377,7 +434,10 @@ func _draw_monster() -> void:
 	var size := _monster_size()
 	var c := Vector2(CX, MONSTER_Y + randf_range(-1, 1) * shake * 18.0)
 	var rect := Rect2(c.x - size * 0.5, c.y - size * 0.5, size, size)
-	draw_texture_rect(tex_monster, rect, false)
+	var inset := tex_monster.get_width() * 0.014
+	var src := Rect2(inset, inset, tex_monster.get_width() - inset * 2.0,
+		tex_monster.get_height() - inset * 2.0)
+	draw_texture_rect_region(tex_monster, rect, src)
 
 
 func _draw_crowd() -> void:
@@ -409,18 +469,19 @@ func _draw_cannon() -> void:
 
 
 func _draw_numbers() -> void:
-	var font := ThemeDB.fallback_font
+	var font := ui_font
 	# mass, in the world, above the crowd
 	var top := 1300.0
 	for u in units:
 		top = minf(top, u.p.y)
 	# crowd mass: a fixed tag in the top corner, so it never collides with a gate
-	var tag := Rect2(560, 40, 120, 62)
-	draw_rect(tag, PAPER, true)
-	draw_rect(tag, INK, false, 4.0)
+	var tag := Rect2(430, 40, 124, 66)
+	draw_texture_rect(tex_paper, tag, true)
+	_stamp_frame(tag, ENEMY, 3.5)
 	var tag_label := str(mass())
 	var tag_w := font.get_string_size(tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
-	draw_string(font, Vector2(620 - tag_w * 0.5, 88), tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, INK)
+	draw_string(font, Vector2(tag.position.x + tag.size.x * 0.5 - tag_w * 0.5, 89), tag_label,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 40, INK)
 	# monster mass, inside the blot
 	if monster_hp > 0.0:
 		var label := str(int(ceil(monster_hp)))
@@ -428,7 +489,7 @@ func _draw_numbers() -> void:
 		draw_string(font, Vector2(CX - tw * 0.5, MONSTER_Y + 14), label,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(1, 1, 1, 0.92))
 	# ink left, at the cannon
-	draw_string(font, Vector2(CX + 88, 1246), "ink " + str(int(ink_left)), HORIZONTAL_ALIGNMENT_LEFT,
-		-1, 26, Color(0, 0, 0, 0.6))
+	draw_string(font, Vector2(CX + 88, 1246), "حبر " + str(int(ink_left)), HORIZONTAL_ALIGNMENT_LEFT,
+		-1, 28, Color(0, 0, 0, 0.62))
 	if state == "win" or state == "lose":
 		_draw_end_panel()
