@@ -71,6 +71,16 @@ func _ready() -> void:
 	_seed_grain()
 
 
+func _fit_to_window() -> void:
+	## The design is 720x1280. In a wider or taller window the lane stays the
+	## same size and sits in the middle instead of hugging a corner.
+	var vp := get_viewport_rect().size
+	var want := Vector2((vp.x - 720.0) * 0.5, (vp.y - 1280.0) * 0.5)
+	if not position.is_equal_approx(want):
+		position = want
+		queue_redraw()
+
+
 func _seed_grain() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 20260101
@@ -116,6 +126,7 @@ func _restart() -> void:
 # ------------------------------------------------------------------- loop ---
 func _process(delta: float) -> void:
 	t += delta
+	_fit_to_window()
 	if state == "win" or state == "lose":
 		if firing:
 			_restart()
@@ -287,6 +298,9 @@ func _draw_end_panel() -> void:
 func _draw_paper() -> void:
 	# 1080x2400 art, cover-fitted to 720x1280: scaled by width, cropped top and
 	# bottom evenly, so nothing is stretched and the quiet column stays centred
+	# beyond the design column the seamless paper carries on, so a wide window
+	# shows more paper instead of a stretched print shop
+	draw_texture_rect(tex_paper, Rect2(-position, get_viewport_rect().size), true)
 	var k := 720.0 / tex_bg.get_width()
 	var h := tex_bg.get_height() * k
 	var y := (1280.0 - h) * 0.5

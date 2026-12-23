@@ -7,6 +7,8 @@ config/name="Zahma"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.906, 0.875, 0.816, 1)
 
 [display]
 
@@ -21,5 +23,6 @@ window/handheld/orientation="portrait"
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.906, 0.875, 0.816, 1)
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
