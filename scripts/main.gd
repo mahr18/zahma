@@ -4,15 +4,24 @@ extends Node2D
 ## passes a thin crowd, and the blot at the top only breaks under a fat one.
 
 # ---------------------------------------------------------------- mission ---
-const INK_BUDGET := 20.0        # units the cannon can fire
-const GATE_A_Y := 880.0
-const GATE_A_MUL := 3.0
+## Every mission is the same rule with different numbers: the crowd grows at
+## the stamps, the door only passes a thin one, the blot needs a fat one.
+var missions := [
+	{"name": "المهمة الأولى", "ink": 20.0, "gap": 248.0, "blot": 120.0,
+		"gates": [{"y": 880.0, "kind": "mul", "v": 3.0, "tilt": -0.05},
+			{"y": 430.0, "kind": "mul", "v": 3.0, "tilt": 0.04}]},
+	{"name": "المهمة الثانية", "ink": 24.0, "gap": 340.0, "blot": 150.0,
+		"gates": [{"y": 930.0, "kind": "mul", "v": 5.0, "tilt": 0.04},
+			{"y": 690.0, "kind": "div", "v": 2.0, "tilt": -0.04},
+			{"y": 400.0, "kind": "mul", "v": 3.0, "tilt": -0.03}]},
+]
+var mission := 0
+var ink_budget := 20.0
+var door_gap := 250.0
+var blot_mass := 120.0
+var gate_used: Array[bool] = []
 const DOOR_Y := 620.0
-const DOOR_GAP := 250.0         # narrowest door: 60 mass fits through it
-const GATE_B_Y := 430.0
-const GATE_B_MUL := 3.0
 const MONSTER_Y := 205.0
-const MONSTER_MASS := 120.0     # what the blot needs to break
 
 # ------------------------------------------------------------------ crowd ---
 const CX := 360.0
@@ -30,6 +39,8 @@ var tex_bg: Texture2D = preload("res://assets/ch1_bg.png")
 var tex_gate_x3: Texture2D = preload("res://assets/gate_x3.png")
 var tex_gate_x5: Texture2D = preload("res://assets/gate_x5.png")
 var tex_gate_div2: Texture2D = preload("res://assets/gate_div2.png")
+var tex_gate_div4: Texture2D = preload("res://assets/gate_div4.png")
+var tex_gate_x100: Texture2D = preload("res://assets/gate_x100.png")
 var tex_monster: Texture2D = preload("res://assets/card_wax.png")
 var tex_cannon: Texture2D = preload("res://assets/cannon.png")
 var tex_drops: Array[Texture2D] = [preload("res://assets/drop_1.png"), preload("res://assets/drop_2.png"), preload("res://assets/drop_3.png"), preload("res://assets/drop_4.png"), preload("res://assets/drop_5.png")]
@@ -51,7 +62,8 @@ const ACCENT := Color("1F6FB2")
 class Ink:
 	var p: Vector2
 	var id: int = 0         # fixed identity: its column follows from this
-	var gates: int = 0      # bit 0: through gate A, bit 1: through gate B
+	var gates: int = 0      # one bit per gate already stamped
+	var dead := false
 	func _init(pos: Vector2, g: int = 0) -> void:
 		p = pos
 		gates = g
@@ -59,12 +71,10 @@ class Ink:
 
 var units: Array[Ink] = []
 var spilling: Array = []        # {p: Vector2, v: Vector2, life: float}
-var ink_left := INK_BUDGET
+var ink_left := ink_budget
 var firing := false
 var fire_acc := 0.0
-var gate_a_used := false
-var gate_b_used := false
-var monster_hp := MONSTER_MASS
+var monster_hp := blot_mass
 var state := "title"            # title | aim | run | win | lose
 var shake := 0.0
 var t := 0.0
@@ -78,6 +88,8 @@ var _grain: Array = []
 func _ready() -> void:
 	randomize()
 	_seed_grain()
+	start_mission(0)
+	state = "title"
 
 
 func _fit_to_window() -> void:
@@ -99,6 +111,14 @@ func _seed_grain() -> void:
 
 func mass() -> int:
 	return units.size()
+
+
+func _bury_dead() -> void:
+	var alive: Array[Ink] = []
+	for u in units:
+		if not u.dead:
+			alive.append(u)
+	units = alive
 
 
 func crowd_width() -> float:
@@ -126,15 +146,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	firing = down
 
+func start_mission(i: int) -> void:
+	mission = clampi(i, 0, missions.size() - 1)
+	var m: Dictionary = missions[mission]
+	ink_budget = m["ink"]
+	door_gap = m["gap"]
+	blot_mass = m["blot"]
+	gate_used = []
+	for g in m["gates"]:
+		gate_used.append(false)
+	_restart()
+
+
 func _restart() -> void:
 	units.clear()
 	spilling.clear()
-	ink_left = INK_BUDGET
+	ink_left = ink_budget
 	firing = false
 	fire_acc = 0.0
-	gate_a_used = false
-	gate_b_used = false
-	monster_hp = MONSTER_MASS
+	monster_hp = blot_mass
 	state = "aim"
 	message = ""
 
@@ -145,7 +175,10 @@ func _process(delta: float) -> void:
 	_fit_to_window()
 	if state == "win" or state == "lose":
 		if firing:
-			_restart()
+			if state == "win" and mission + 1 < missions.size():
+				start_mission(mission + 1)
+			else:
+				_restart()
 			firing = false
 		_step_spills(delta)
 		queue_redraw()
@@ -163,6 +196,7 @@ func _process(delta: float) -> void:
 
 	_advance(delta)
 	_apply_gates()
+	_bury_dead()
 	_apply_door()
 	_grind_monster(delta)
 	_step_spills(delta)
@@ -189,25 +223,44 @@ func _advance(delta: float) -> void:
 
 
 func _apply_gates() -> void:
-	# every drop that touches a stamp is stamped: one becomes three, on the spot
-	_pass_gate(GATE_A_Y, GATE_A_MUL, 0)
-	_pass_gate(GATE_B_Y, GATE_B_MUL, 1)
+	# every drop that touches a stamp is stamped once, on the spot
+	var gs: Array = missions[mission]["gates"]
+	for i in gs.size():
+		var g: Dictionary = gs[i]
+		_pass_gate(g["y"], g["v"], g["kind"], i)
 
 
-func _pass_gate(at_y: float, mul: float, bit: int) -> void:
+func _pass_gate(at_y: float, val: float, kind: String, bit: int) -> void:
 	var mask := 1 << bit
-	var born: Array[Ink] = []
+	if gate_used.size() > bit:
+		gate_used[bit] = true
+	var crossed: Array[Ink] = []
 	for u in units:
 		if (u.gates & mask) != 0 or u.p.y >= at_y:
 			continue
 		u.gates |= mask
-		for k in int(mul) - 1:
-			var extra := Ink.new(u.p + Vector2(randf_range(-8, 8), randf_range(-10, 10)), u.gates)
-			extra.id = _col_next
-			_col_next += 1
-			born.append(extra)
-	for b in born:
-		units.append(b)
+		crossed.append(u)
+	if crossed.is_empty():
+		return
+	if kind == "mul":
+		var born: Array[Ink] = []
+		for u in crossed:
+			for k in int(val) - 1:
+				var extra := Ink.new(u.p + Vector2(randf_range(-8, 8), randf_range(-10, 10)), u.gates)
+				extra.id = _col_next
+				_col_next += 1
+				born.append(extra)
+		for b in born:
+			units.append(b)
+	else:
+		# a dividing gate eats its share: every other drop, so the crowd thins
+		# evenly instead of losing a block from one side
+		# one drop in `val` survives, decided by identity so the thinning is even
+		# however the crowd arrives at the gate
+		var keep := int(val)
+		for u in crossed:
+			if u.id % keep != 0:
+				u.dead = true
 
 
 func _front() -> float:
@@ -221,7 +274,7 @@ func _apply_door() -> void:
 	# the narrow door: anything wider than the gap is squeezed off the edge
 	var keep: Array[Ink] = []
 	for u in units:
-		if u.p.y < DOOR_Y and absf(u.p.x - CX) > DOOR_GAP * 0.5:
+		if u.p.y < DOOR_Y and absf(u.p.x - CX) > door_gap * 0.5:
 			_spill(u.p)
 		else:
 			keep.append(u)
@@ -262,7 +315,7 @@ func _grind_monster(delta: float) -> void:
 func _monster_size() -> float:
 	## The card is printed art, so it keeps its proportions and only shrinks a
 	## little as the wax is ground down.
-	var frac: float = clampf(monster_hp / MONSTER_MASS, 0.0, 1.0)
+	var frac: float = clampf(monster_hp / blot_mass, 0.0, 1.0)
 	return lerpf(215.0, 280.0, frac)
 
 
@@ -290,8 +343,11 @@ func _draw() -> void:
 	_draw_crowd()
 	_draw_spills()
 	# stamps are pressed on top of the ink, the way a rubber stamp would be
-	_draw_gate(GATE_A_Y, GATE_A_MUL, gate_a_used, -0.05)
-	_draw_gate(GATE_B_Y, GATE_B_MUL, gate_b_used, 0.04)
+	var gs: Array = missions[mission]["gates"]
+	for i in gs.size():
+		var g: Dictionary = gs[i]
+		var used: bool = gate_used.size() > i and gate_used[i]
+		_draw_gate(g["y"], g["v"], g["kind"], used, g["tilt"])
 	_draw_cannon()
 	_draw_header()
 	_draw_numbers()
@@ -371,12 +427,14 @@ func _draw_lane() -> void:
 		draw_polyline(pts, Color(INK.r, INK.g, INK.b, 0.10), 3.0)
 
 
-func _draw_gate(y: float, mul: float, used: bool, tilt: float) -> void:
+func _draw_gate(y: float, val: float, kind: String, used: bool, tilt: float) -> void:
 	var tex: Texture2D = tex_gate_x3
-	if is_equal_approx(mul, 5.0):
+	if kind == "div":
+		tex = tex_gate_div2 if is_equal_approx(val, 2.0) else tex_gate_div4
+	elif is_equal_approx(val, 5.0):
 		tex = tex_gate_x5
-	elif mul < 1.0:
-		tex = tex_gate_div2
+	elif is_equal_approx(val, 100.0):
+		tex = tex_gate_x100
 	# his stamps share one ink box: x 7.5..92.5 %, y 30..70 % of the 512 file.
 	# Place by the ink box, never by the file edge.
 	var ink_w := 300.0
@@ -392,7 +450,7 @@ func _draw_gate(y: float, mul: float, used: bool, tilt: float) -> void:
 
 
 func _draw_door() -> void:
-	var half := DOOR_GAP * 0.5
+	var half := door_gap * 0.5
 	var h := 42.0
 	var left := Rect2(CX - LANE_W * 0.5, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
 	var right := Rect2(CX + half + 7.0, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
@@ -423,13 +481,17 @@ func _draw_door() -> void:
 		draw_line(Vector2(wx - ww * 0.5, DOOR_Y + 8.0), Vector2(wx + ww * 0.5, DOOR_Y + 8.0), seam, 2.0)
 	# the pass limit, stamped on a paper label on each wall, so the pair reads even
 	var font := ui_font
-	var dl := "60"
+	# the pass limit is the mass whose crowd width just fits the gap
+	var pass_mass := int(pow(door_gap / WIDTH_K, 2.0))
+	var dl := str(pass_mass)
 	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
 	for side in [-1.0, 1.0]:
-		var cx: float = CX + side * (half + 40.0)
+		var cx: float = CX + side * (half + 42.0)
 		draw_set_transform(Vector2(cx, DOOR_Y), -0.04 * side, Vector2.ONE)
-		draw_string(font, Vector2(-dw * 0.5, 9), dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26,
-			Color(PAPER.r, PAPER.g, PAPER.b, 0.92))
+		draw_texture_rect(tex_paper, Rect2(-27.0, -19.0, 54.0, 38.0), true)
+		draw_polyline(PackedVector2Array([Vector2(-26, -18), Vector2(26, -18), Vector2(26, 18), Vector2(-26, 18), Vector2(-26, -18)]),
+			Color(ENEMY.r, ENEMY.g, ENEMY.b, 0.9), 2.5, true)
+		draw_string(font, Vector2(-dw * 0.5, 9), dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
