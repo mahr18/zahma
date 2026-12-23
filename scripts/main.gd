@@ -30,7 +30,9 @@ var tex_bg: Texture2D = preload("res://assets/ch1_bg.png")
 var tex_gate_x3: Texture2D = preload("res://assets/gate_x3.png")
 var tex_gate_x5: Texture2D = preload("res://assets/gate_x5.png")
 var tex_gate_div2: Texture2D = preload("res://assets/gate_div2.png")
-var tex_monster: Texture2D = preload("res://assets/monster_wax.png")
+var tex_monster: Texture2D = preload("res://assets/card_wax.png")
+var tex_cannon: Texture2D = preload("res://assets/cannon.png")
+var tex_drops: Array[Texture2D] = [preload("res://assets/drop_1.png"), preload("res://assets/drop_2.png"), preload("res://assets/drop_3.png"), preload("res://assets/drop_4.png"), preload("res://assets/drop_5.png")]
 var tex_paper: Texture2D = preload("res://assets/paper_tile.png")
 var tex_logo_frame: Texture2D = preload("res://assets/logo_frame.png")
 var tex_logo_slab: Texture2D = preload("res://assets/logo_slab.png")
@@ -434,15 +436,17 @@ func _draw_monster() -> void:
 	var size := _monster_size()
 	var c := Vector2(CX, MONSTER_Y + randf_range(-1, 1) * shake * 18.0)
 	var rect := Rect2(c.x - size * 0.5, c.y - size * 0.5, size, size)
-	var inset := tex_monster.get_width() * 0.014
-	var src := Rect2(inset, inset, tex_monster.get_width() - inset * 2.0,
-		tex_monster.get_height() - inset * 2.0)
-	draw_texture_rect_region(tex_monster, rect, src)
+	draw_texture_rect(tex_monster, rect, false)
 
 
 func _draw_crowd() -> void:
 	for u in units:
-		draw_circle(u.p, DOT * 0.5, INK)
+		var tex: Texture2D = tex_drops[u.id % tex_drops.size()]
+		var s := DOT * 1.08
+		var ang := float(u.id % 360) * 0.01745
+		draw_set_transform(u.p, ang, Vector2.ONE)
+		draw_texture_rect(tex, Rect2(-s * 0.5, -s * 0.5, s, s), false)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_spills() -> void:
@@ -452,21 +456,12 @@ func _draw_spills() -> void:
 
 
 func _draw_cannon() -> void:
-	# the ink bottle the crowd is poured from
-	var top := 1160.0
-	var bot := 1244.0
-	var body := PackedVector2Array([
-		Vector2(CX - 46, top + 14), Vector2(CX + 46, top + 14),
-		Vector2(CX + 54, bot - 16), Vector2(CX + 34, bot),
-		Vector2(CX - 34, bot), Vector2(CX - 54, bot - 16)])
-	draw_colored_polygon(body, INK)
-	draw_rect(Rect2(CX - 15, top - 4, 30, 20), INK, true)          # neck
-	draw_rect(Rect2(CX - 20, top - 16, 40, 14), ACCENT, true)      # cork
-	var frac: float = ink_left / INK_BUDGET
-	if frac > 0.0:
-		draw_rect(Rect2(CX - 38, bot - 12 - 52.0 * frac, 76, 52.0 * frac),
-			Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.85), true)
-
+	## His ink bottle, firing. Anchored bottom centre and placed by its ink box.
+	var src := Rect2(0, 0, tex_cannon.get_width(), tex_cannon.get_height())
+	var w := 170.0
+	var h := w * src.size.y / src.size.x
+	var base := 1244.0
+	draw_texture_rect_region(tex_cannon, Rect2(CX - w * 0.5, base - h, w, h), src)
 
 func _draw_numbers() -> void:
 	var font := ui_font
