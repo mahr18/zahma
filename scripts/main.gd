@@ -312,6 +312,10 @@ func _draw_title() -> void:
 	var hw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
 	draw_string(font, Vector2(CX - hw * 0.5, 768.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
 		Color(0, 0, 0, 0.55))
+	# his ink bottle anchors the bottom, so the screen is composed rather than top-heavy
+	_draw_cannon()
+	var rule := Rect2(CX - 56.0, 652.0, 112.0, 3.0)
+	draw_rect(rule, Color(ENEMY.r, ENEMY.g, ENEMY.b, 0.75), true)
 
 
 func _draw_header() -> void:
@@ -325,7 +329,9 @@ func _draw_header() -> void:
 
 func _draw_end_panel() -> void:
 	var font := ui_font
+	draw_rect(Rect2(-position, get_viewport_rect().size), Color(0.95, 0.93, 0.89, 0.66), true)
 	var panel := Rect2(96, 520, 528, 210)
+	draw_rect(Rect2(panel.position + Vector2(8, 10), panel.size), Color(0, 0, 0, 0.10), true)
 	draw_texture_rect(tex_paper, panel, true, Color(1, 1, 1, 1))
 	_stamp_frame(panel, ENEMY, 4.0)
 	var title := "انكسرت البقعة" if state == "win" else "صمدت البقعة"
@@ -397,12 +403,29 @@ func _draw_door() -> void:
 	var jw := 14.0
 	_ink_slab(Rect2(CX - half - jw, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
 	_ink_slab(Rect2(CX + half, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
-	# the door's own number, printed on the wall so it can never be covered
+	# ink bleeding off the gap edge, so the wall is drawn rather than filled
+	var bleed := RandomNumberGenerator.new()
+	bleed.seed = 12
+	for side in [-1.0, 1.0]:
+		var edge: float = CX + side * half
+		for i in 6:
+			var by := DOOR_Y - h * 0.5 + 3.0 + float(i) * (h - 6.0) / 5.0
+			var reach := bleed.randf_range(3.0, 11.0)
+			var tri := PackedVector2Array([
+				Vector2(edge, by), Vector2(edge + side * reach, by + bleed.randf_range(2.0, 5.0)),
+				Vector2(edge, by + bleed.randf_range(4.0, 7.0))])
+			draw_colored_polygon(tri, INK)
+	# the pass limit, stamped on a paper label pressed onto the wall
 	var font := ui_font
 	var dl := "60"
-	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
-	draw_string(font, Vector2(right.position.x + right.size.x * 0.5 - dw * 0.5, DOOR_Y + 8), dl,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.9))
+	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+	var lbl := Rect2(right.position.x + right.size.x * 0.5 - 32.0, DOOR_Y - 21.0, 64.0, 42.0)
+	draw_set_transform(lbl.get_center(), -0.04, Vector2.ONE)
+	draw_texture_rect(tex_paper, Rect2(-32.0, -21.0, 64.0, 42.0), true)
+	draw_polyline(PackedVector2Array([Vector2(-31, -20), Vector2(31, -20), Vector2(31, 20), Vector2(-31, 20), Vector2(-31, -20)]),
+		Color(ENEMY.r, ENEMY.g, ENEMY.b, 0.85), 2.5, true)
+	draw_string(font, Vector2(-dw * 0.5, 9), dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _stamp_frame(r: Rect2, col: Color, w: float) -> void:
@@ -470,13 +493,22 @@ func _draw_numbers() -> void:
 	for u in units:
 		top = minf(top, u.p.y)
 	# crowd mass: a fixed tag in the top corner, so it never collides with a gate
-	var tag := Rect2(430, 40, 124, 66)
-	draw_texture_rect(tex_paper, tag, true)
-	_stamp_frame(tag, ENEMY, 3.5)
+	# the crowd's number, stamped straight onto the paper: ink numeral inside a
+	# rough ring, tilted a couple of degrees like a hand stamp
 	var tag_label := str(mass())
 	var tag_w := font.get_string_size(tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
-	draw_string(font, Vector2(tag.position.x + tag.size.x * 0.5 - tag_w * 0.5, 89), tag_label,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 40, INK)
+	draw_set_transform(Vector2(534.0, 66.0), -0.05, Vector2.ONE)
+	var ring := PackedVector2Array()
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 31
+	for i in 29:
+		var a := TAU * float(i) / 28.0
+		var r := 40.0 + rr.randf_range(-1.6, 1.6)
+		ring.append(Vector2(cos(a) * r, sin(a) * r * 0.94))
+	draw_polyline(ring, Color(ENEMY.r, ENEMY.g, ENEMY.b, 0.92), 3.5, true)
+	draw_string(font, Vector2(-tag_w * 0.5, 15), tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40,
+		Color(INK.r, INK.g, INK.b, 0.92))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# monster mass, inside the blot
 	if monster_hp > 0.0:
 		var label := str(int(ceil(monster_hp)))
@@ -484,7 +516,11 @@ func _draw_numbers() -> void:
 		draw_string(font, Vector2(CX - tw * 0.5, MONSTER_Y + 14), label,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(1, 1, 1, 0.92))
 	# ink left, at the cannon
-	draw_string(font, Vector2(CX + 88, 1246), "حبر " + str(int(ink_left)), HORIZONTAL_ALIGNMENT_LEFT,
-		-1, 28, Color(0, 0, 0, 0.62))
+	var dsz := 32.0
+	draw_texture_rect(tex_drops[1], Rect2(CX + 84, 1188, dsz, dsz), false)
+	draw_string(font, Vector2(CX + 124, 1204), str(int(ink_left)), HORIZONTAL_ALIGNMENT_LEFT,
+		-1, 38, INK)
+	draw_string(font, Vector2(CX + 124, 1238), "حبر", HORIZONTAL_ALIGNMENT_LEFT, -1, 26,
+		Color(0, 0, 0, 0.8))
 	if state == "win" or state == "lose":
 		_draw_end_panel()
