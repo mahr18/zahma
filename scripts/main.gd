@@ -17,8 +17,8 @@ const MONSTER_MASS := 120.0     # what the blot needs to break
 # ------------------------------------------------------------------ crowd ---
 const CX := 360.0
 const LANE_W := 460.0
-const DOT := 22.0            # ink drop diameter, columns overlap slightly
-const SPACING := 19.0
+const DOT := 30.0            # ink drop diameter, columns overlap slightly
+const SPACING := 22.0
 const WIDTH_K := 32.0           # crowd width = WIDTH_K * sqrt(mass)
 const BASE_SPEED := 210.0
 const SPEED_FALLOFF := 300.0
@@ -339,8 +339,7 @@ func _draw_end_panel() -> void:
 	var t1 := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46).x
 	var t2 := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x
 	draw_string(font, Vector2(360 - t1 * 0.5, 596), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, INK)
-	draw_string(font, Vector2(360 - t2 * 0.5, 648), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34,
-		ENEMY if state == "lose" else ACCENT)
+	draw_string(font, Vector2(360 - t2 * 0.5, 648), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, ENEMY)
 	var hint := "اضغط لإعادة المحاولة"
 	var t3 := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 	draw_string(font, Vector2(360 - t3 * 0.5, 698), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24,
@@ -394,11 +393,11 @@ func _draw_gate(y: float, mul: float, used: bool, tilt: float) -> void:
 
 func _draw_door() -> void:
 	var half := DOOR_GAP * 0.5
-	var h := 34.0
+	var h := 42.0
 	var left := Rect2(CX - LANE_W * 0.5, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
 	var right := Rect2(CX + half + 7.0, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
-	_ink_slab(left)
-	_ink_slab(right)
+	_stacked_wall(left, 1.0)
+	_stacked_wall(right, -1.0)
 	# the two jambs: the wall is thick, the opening is not
 	var jw := 14.0
 	_ink_slab(Rect2(CX - half - jw, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
@@ -415,16 +414,22 @@ func _draw_door() -> void:
 				Vector2(edge, by), Vector2(edge + side * reach, by + bleed.randf_range(2.0, 5.0)),
 				Vector2(edge, by + bleed.randf_range(4.0, 7.0))])
 			draw_colored_polygon(tri, INK)
-	# the pass limit, stamped on a paper label pressed onto the wall
+	# the walls are built of stacked sheets, not poured: two seams of paper
+	for side in [-1.0, 1.0]:
+		var wx: float = CX + side * (half + 26.0)
+		var ww: float = LANE_W * 0.5 - half - 33.0
+		var seam := Color(PAPER.r, PAPER.g, PAPER.b, 0.22)
+		draw_line(Vector2(wx - ww * 0.5, DOOR_Y - 7.0), Vector2(wx + ww * 0.5, DOOR_Y - 7.0), seam, 2.0)
+		draw_line(Vector2(wx - ww * 0.5, DOOR_Y + 8.0), Vector2(wx + ww * 0.5, DOOR_Y + 8.0), seam, 2.0)
+	# the pass limit, stamped on a paper label on each wall, so the pair reads even
 	var font := ui_font
 	var dl := "60"
 	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
-	var lbl := Rect2(right.position.x + right.size.x * 0.5 - 32.0, DOOR_Y - 21.0, 64.0, 42.0)
-	draw_set_transform(lbl.get_center(), -0.04, Vector2.ONE)
-	draw_texture_rect(tex_paper, Rect2(-32.0, -21.0, 64.0, 42.0), true)
-	draw_polyline(PackedVector2Array([Vector2(-31, -20), Vector2(31, -20), Vector2(31, 20), Vector2(-31, 20), Vector2(-31, -20)]),
-		Color(ENEMY.r, ENEMY.g, ENEMY.b, 0.85), 2.5, true)
-	draw_string(font, Vector2(-dw * 0.5, 9), dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK)
+	for side in [-1.0, 1.0]:
+		var cx: float = CX + side * (half + 40.0)
+		draw_set_transform(Vector2(cx, DOOR_Y), -0.04 * side, Vector2.ONE)
+		draw_string(font, Vector2(-dw * 0.5, 9), dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 26,
+			Color(PAPER.r, PAPER.g, PAPER.b, 0.92))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -439,6 +444,29 @@ func _stamp_frame(r: Rect2, col: Color, w: float) -> void:
 		r.end + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter)),
 		Vector2(r.position.x, r.end.y) + Vector2(rng.randf_range(-jitter, jitter), rng.randf_range(-jitter, jitter))])
 	draw_polyline(corners + PackedVector2Array([corners[0]]), col, w, true)
+
+
+func _stacked_wall(r: Rect2, dir: float) -> void:
+	## A wall built of stacked sheets rather than one poured block: five bands
+	## of ink with paper showing between them, each band a little out of line.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(r.position.x) + 5
+	var bands := 3
+	var bh: float = r.size.y / float(bands)
+	for i in bands:
+		var jx := rng.randf_range(-2.5, 2.5)
+		var band := Rect2(r.position.x + jx, r.position.y + float(i) * bh,
+			r.size.x - absf(jx), bh - 3.0)
+		_ink_slab(band)
+	# the ends nearest the gap are torn, the way a stack of sheets frays
+	for i in 6:
+		var by := r.position.y + 2.0 + float(i) * (r.size.y - 4.0) / 5.0
+		var reach := rng.randf_range(2.0, 7.0)
+		var edge: float = r.position.x + (0.0 if dir > 0.0 else r.size.x)
+		var tri := PackedVector2Array([
+			Vector2(edge, by), Vector2(edge - dir * reach, by + rng.randf_range(1.5, 4.0)),
+			Vector2(edge, by + rng.randf_range(3.0, 6.0))])
+		draw_colored_polygon(tri, INK)
 
 
 func _ink_slab(r: Rect2) -> void:
