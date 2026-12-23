@@ -1,0 +1,420 @@
+extends Node2D
+## زحمة - stage one.
+## One lane, one mission: the crowd is ink, gates multiply it, the doorway only
+## passes a thin crowd, and the blot at the top only breaks under a fat one.
+
+# ---------------------------------------------------------------- mission ---
+const INK_BUDGET := 20.0        # units the cannon can fire
+const GATE_A_Y := 880.0
+const GATE_A_MUL := 3.0
+const DOOR_Y := 620.0
+const DOOR_GAP := 250.0         # narrowest door: 60 mass fits through it
+const GATE_B_Y := 430.0
+const GATE_B_MUL := 3.0
+const MONSTER_Y := 205.0
+const MONSTER_MASS := 120.0     # what the blot needs to break
+
+# ------------------------------------------------------------------ crowd ---
+const CX := 360.0
+const LANE_W := 460.0
+const DOT := 22.0            # ink drop diameter, columns overlap slightly
+const SPACING := 19.0
+const WIDTH_K := 32.0           # crowd width = WIDTH_K * sqrt(mass)
+const BASE_SPEED := 210.0
+const SPEED_FALLOFF := 300.0
+const FIRE_RATE := 9.0          # units per second
+
+# ------------------------------------------------------------------- look ---
+const ART := "res://assets/"
+var tex_bg: Texture2D = preload("res://assets/ch1_bg.png")
+var tex_gate_x3: Texture2D = preload("res://assets/gate_x3.png")
+var tex_gate_x5: Texture2D = preload("res://assets/gate_x5.png")
+var tex_gate_div2: Texture2D = preload("res://assets/gate_div2.png")
+var tex_monster: Texture2D = preload("res://assets/monster_wax.png")
+var tex_paper: Texture2D = preload("res://assets/paper_tile.png")
+
+const PAPER := Color("F4EDE0")
+const PAPER_SHADE := Color("E7DCC8")
+const INK := Color("151515")
+const ENEMY := Color("B3261E")
+const ACCENT := Color("1F6FB2")
+
+class Ink:
+	var p: Vector2
+	var id: int = 0         # fixed identity: its column follows from this
+	var gates: int = 0      # bit 0: through gate A, bit 1: through gate B
+	func _init(pos: Vector2, g: int = 0) -> void:
+		p = pos
+		gates = g
+
+
+var units: Array[Ink] = []
+var spilling: Array = []        # {p: Vector2, v: Vector2, life: float}
+var ink_left := INK_BUDGET
+var firing := false
+var fire_acc := 0.0
+var gate_a_used := false
+var gate_b_used := false
+var monster_hp := MONSTER_MASS
+var state := "aim"              # aim | run | win | lose
+var shake := 0.0
+var t := 0.0
+var message := ""
+var spare := 0
+var _col_next := 0
+var best_margin := 0.0
+var _grain: Array = []
+
+
+func _ready() -> void:
+	randomize()
+	_seed_grain()
+
+
+func _seed_grain() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 20260101
+	for i in 220:
+		_grain.append([r.randf() * 720.0, r.randf() * 1280.0, r.randf_range(0.6, 1.6)])
+
+
+func mass() -> int:
+	return units.size()
+
+
+func crowd_width() -> float:
+	return clampf(WIDTH_K * sqrt(maxf(float(mass()), 1.0)), 40.0, LANE_W)
+
+
+func speed() -> float:
+	return BASE_SPEED / (1.0 + crowd_width() / SPEED_FALLOFF)
+
+
+# ------------------------------------------------------------------ input ---
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		firing = event.pressed
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		firing = event.pressed
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_R:
+		_restart()
+
+
+func _restart() -> void:
+	units.clear()
+	spilling.clear()
+	ink_left = INK_BUDGET
+	firing = false
+	fire_acc = 0.0
+	gate_a_used = false
+	gate_b_used = false
+	monster_hp = MONSTER_MASS
+	state = "aim"
+	message = ""
+
+
+# ------------------------------------------------------------------- loop ---
+func _process(delta: float) -> void:
+	t += delta
+	if state == "win" or state == "lose":
+		if firing:
+			_restart()
+			firing = false
+		_step_spills(delta)
+		queue_redraw()
+		return
+
+	if state == "aim" and firing and ink_left > 0.0:
+		state = "run"
+
+	if firing and ink_left > 0.0:
+		fire_acc += delta * FIRE_RATE
+		while fire_acc >= 1.0 and ink_left > 0.0:
+			fire_acc -= 1.0
+			ink_left -= 1.0
+			_spawn_one()
+
+	_advance(delta)
+	_apply_gates()
+	_apply_door()
+	_grind_monster(delta)
+	_step_spills(delta)
+	_check_end()
+	queue_redraw()
+
+
+func _spawn_one() -> void:
+	var cols := maxi(1, int(crowd_width() / SPACING))
+	var u := Ink.new(Vector2(CX, 1180.0))
+	u.id = _col_next
+	_col_next += 1
+	units.append(u)
+
+
+func _advance(delta: float) -> void:
+	var v := speed()
+	var cols := maxi(1, int(crowd_width() / SPACING))
+	for u in units:
+		u.p.y -= v * delta
+		# a wider crowd is a wider crowd: columns pack into one ink mass
+		var col := u.id % cols
+		u.p.x = CX + (float(col) - float(cols - 1) * 0.5) * SPACING
+
+
+func _apply_gates() -> void:
+	# every drop that touches a stamp is stamped: one becomes three, on the spot
+	_pass_gate(GATE_A_Y, GATE_A_MUL, 0)
+	_pass_gate(GATE_B_Y, GATE_B_MUL, 1)
+
+
+func _pass_gate(at_y: float, mul: float, bit: int) -> void:
+	var mask := 1 << bit
+	var born: Array[Ink] = []
+	for u in units:
+		if (u.gates & mask) != 0 or u.p.y >= at_y:
+			continue
+		u.gates |= mask
+		for k in int(mul) - 1:
+			var extra := Ink.new(u.p + Vector2(randf_range(-8, 8), randf_range(-10, 10)), u.gates)
+			extra.id = _col_next
+			_col_next += 1
+			born.append(extra)
+	for b in born:
+		units.append(b)
+
+
+func _front() -> float:
+	var f := 9999.0
+	for u in units:
+		f = minf(f, u.p.y)
+	return f
+
+
+func _apply_door() -> void:
+	# the narrow door: anything wider than the gap is squeezed off the edge
+	var keep: Array[Ink] = []
+	for u in units:
+		if u.p.y < DOOR_Y and absf(u.p.x - CX) > DOOR_GAP * 0.5:
+			_spill(u.p)
+		else:
+			keep.append(u)
+	units = keep
+
+
+func _spill(u: Vector2) -> void:
+	var dir := signf(u.x - CX)
+	spilling.append({"p": u, "v": Vector2(dir * 220.0, 40.0), "life": 0.9})
+
+
+func _step_spills(delta: float) -> void:
+	var alive: Array = []
+	for s in spilling:
+		s.life -= delta
+		if s.life > 0.0:
+			s.p += s.v * delta
+			s.v *= 0.94
+			alive.append(s)
+	spilling = alive
+
+
+func _grind_monster(delta: float) -> void:
+	if monster_hp <= 0.0:
+		return
+	var r := _monster_radius()
+	var keep: Array[Ink] = []
+	for u in units:
+		if u.p.y < MONSTER_Y + r:
+			monster_hp -= 1.0
+			shake = 0.16
+		else:
+			keep.append(u)
+	units = keep
+	shake = maxf(0.0, shake - delta)
+
+
+func _monster_size() -> float:
+	## The card is printed art, so it keeps its proportions and only shrinks a
+	## little as the wax is ground down.
+	var frac: float = clampf(monster_hp / MONSTER_MASS, 0.0, 1.0)
+	return lerpf(215.0, 280.0, frac)
+
+
+func _monster_radius() -> float:
+	return _monster_size() * 0.42
+
+
+func _check_end() -> void:
+	if monster_hp <= 0.0 and state != "win":
+		state = "win"
+		spare = mass()
+	elif mass() == 0 and ink_left <= 0.0 and spilling.is_empty() and monster_hp > 0.0:
+		state = "lose"
+
+
+# ------------------------------------------------------------------- draw ---
+func _draw() -> void:
+	_draw_paper()
+	_draw_lane()
+	_draw_door()
+	_draw_monster()
+	_draw_crowd()
+	_draw_spills()
+	# stamps are pressed on top of the ink, the way a rubber stamp would be
+	_draw_gate(GATE_A_Y, GATE_A_MUL, gate_a_used, -0.05)
+	_draw_gate(GATE_B_Y, GATE_B_MUL, gate_b_used, 0.04)
+	_draw_cannon()
+	_draw_numbers()
+
+
+func _draw_end_panel() -> void:
+	var font := ThemeDB.fallback_font
+	var panel := Rect2(80, 520, 560, 210)
+	draw_texture_rect(tex_paper, panel, true, Color(1, 1, 1, 1))
+	draw_rect(panel, INK, false, 5.0)
+	var title := "BLOT BROKE" if state == "win" else "BLOT HELD"
+	var sub := ("spare " + str(spare)) if state == "win" else ("short " + str(int(ceil(monster_hp))))
+	var t1 := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46).x
+	var t2 := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x
+	draw_string(font, Vector2(360 - t1 * 0.5, 596), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, INK)
+	draw_string(font, Vector2(360 - t2 * 0.5, 648), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 34,
+		ENEMY if state == "lose" else ACCENT)
+	var hint := "tap to run it again"
+	var t3 := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	draw_string(font, Vector2(360 - t3 * 0.5, 698), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24,
+		Color(0, 0, 0, 0.55))
+
+
+func _draw_paper() -> void:
+	# 1080x2400 art, cover-fitted to 720x1280: scaled by width, cropped top and
+	# bottom evenly, so nothing is stretched and the quiet column stays centred
+	var k := 720.0 / tex_bg.get_width()
+	var h := tex_bg.get_height() * k
+	var y := (1280.0 - h) * 0.5
+	draw_texture_rect(tex_bg, Rect2(0, y, 720, h), false)
+
+
+func _draw_lane() -> void:
+	for side in [-1.0, 1.0]:
+		var x: float = CX + side * LANE_W * 0.5
+		var pts := PackedVector2Array()
+		var y := 1210.0
+		var i := 0
+		while y > 40.0:
+			pts.append(Vector2(x + sin(float(i) * 0.7) * 1.6, y))
+			y -= 26.0
+			i += 1
+		draw_polyline(pts, Color(INK.r, INK.g, INK.b, 0.10), 3.0)
+
+
+func _draw_gate(y: float, mul: float, used: bool, tilt: float) -> void:
+	var tex: Texture2D = tex_gate_x3
+	if is_equal_approx(mul, 5.0):
+		tex = tex_gate_x5
+	elif mul < 1.0:
+		tex = tex_gate_div2
+	# his stamps share one ink box: x 7.5..92.5 %, y 30..70 % of the 512 file.
+	# Place by the ink box, never by the file edge.
+	var ink_w := 300.0
+	var side := tex.get_width() * (ink_w / (tex.get_width() * 0.85))
+	var ink_top := side * 0.30
+	var ink_h := side * 0.40
+	var pos := Vector2(CX - side * 0.5, y - ink_top - ink_h * 0.5)
+	var mod := Color(1, 1, 1, 1.0) if not used else Color(1, 1, 1, 0.45)
+	draw_set_transform(Vector2(CX, y), tilt, Vector2.ONE)
+	var local := Rect2(-side * 0.5, -ink_top - ink_h * 0.5, side, side)
+	draw_texture_rect(tex, local, false, mod)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_door() -> void:
+	var half := DOOR_GAP * 0.5
+	var h := 34.0
+	var left := Rect2(CX - LANE_W * 0.5, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
+	var right := Rect2(CX + half + 7.0, DOOR_Y - h * 0.5, LANE_W * 0.5 - half - 7.0, h)
+	_ink_slab(left)
+	_ink_slab(right)
+	# the two jambs: the wall is thick, the opening is not
+	var jw := 14.0
+	_ink_slab(Rect2(CX - half - jw, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
+	_ink_slab(Rect2(CX + half, DOOR_Y - h * 0.5 - 12.0, jw, h + 24.0))
+	# the door's own number, printed on the wall so it can never be covered
+	var font := ThemeDB.fallback_font
+	var dl := "60"
+	var dw := font.get_string_size(dl, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	draw_string(font, Vector2(right.position.x + right.size.x * 0.5 - dw * 0.5, DOOR_Y + 8), dl,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.9))
+
+
+func _ink_slab(r: Rect2) -> void:
+	## A printed ink bar: straight enough to read as a wall, rough enough to
+	## belong on paper.
+	var pts := PackedVector2Array()
+	var steps := 14
+	for i in steps + 1:
+		var t := float(i) / float(steps)
+		pts.append(Vector2(r.position.x + r.size.x * t, r.position.y + randf_range(-1.2, 1.2)))
+	for i in steps + 1:
+		var t := float(i) / float(steps)
+		pts.append(Vector2(r.position.x + r.size.x * (1.0 - t), r.position.y + r.size.y + randf_range(-1.2, 1.2)))
+	draw_colored_polygon(pts, INK)
+
+
+func _draw_monster() -> void:
+	var size := _monster_size()
+	var c := Vector2(CX, MONSTER_Y + randf_range(-1, 1) * shake * 18.0)
+	var rect := Rect2(c.x - size * 0.5, c.y - size * 0.5, size, size)
+	draw_texture_rect(tex_monster, rect, false)
+
+
+func _draw_crowd() -> void:
+	for u in units:
+		draw_circle(u.p, DOT * 0.5, INK)
+
+
+func _draw_spills() -> void:
+	for s in spilling:
+		var a: float = clampf(s.life, 0.0, 1.0)
+		draw_circle(s.p, DOT * 0.5, Color(INK.r, INK.g, INK.b, a * 0.55))
+
+
+func _draw_cannon() -> void:
+	# the ink bottle the crowd is poured from
+	var top := 1160.0
+	var bot := 1244.0
+	var body := PackedVector2Array([
+		Vector2(CX - 46, top + 14), Vector2(CX + 46, top + 14),
+		Vector2(CX + 54, bot - 16), Vector2(CX + 34, bot),
+		Vector2(CX - 34, bot), Vector2(CX - 54, bot - 16)])
+	draw_colored_polygon(body, INK)
+	draw_rect(Rect2(CX - 15, top - 4, 30, 20), INK, true)          # neck
+	draw_rect(Rect2(CX - 20, top - 16, 40, 14), ACCENT, true)      # cork
+	var frac: float = ink_left / INK_BUDGET
+	if frac > 0.0:
+		draw_rect(Rect2(CX - 38, bot - 12 - 52.0 * frac, 76, 52.0 * frac),
+			Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.85), true)
+
+
+func _draw_numbers() -> void:
+	var font := ThemeDB.fallback_font
+	# mass, in the world, above the crowd
+	var top := 1300.0
+	for u in units:
+		top = minf(top, u.p.y)
+	# crowd mass: a fixed tag in the top corner, so it never collides with a gate
+	var tag := Rect2(560, 40, 120, 62)
+	draw_rect(tag, PAPER, true)
+	draw_rect(tag, INK, false, 4.0)
+	var tag_label := str(mass())
+	var tag_w := font.get_string_size(tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
+	draw_string(font, Vector2(620 - tag_w * 0.5, 88), tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, INK)
+	# monster mass, inside the blot
+	if monster_hp > 0.0:
+		var label := str(int(ceil(monster_hp)))
+		var tw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
+		draw_string(font, Vector2(CX - tw * 0.5, MONSTER_Y + 14), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(1, 1, 1, 0.92))
+	# ink left, at the cannon
+	draw_string(font, Vector2(CX + 88, 1246), "ink " + str(int(ink_left)), HORIZONTAL_ALIGNMENT_LEFT,
+		-1, 26, Color(0, 0, 0, 0.6))
+	if state == "win" or state == "lose":
+		_draw_end_panel()
